@@ -61,6 +61,83 @@ func TestFindRepositoriesStopsAtTopLevelBeads(t *testing.T) {
 	}
 }
 
+func TestFindRepositoriesSkipsHiddenDirSubtrees(t *testing.T) {
+	root := t.TempDir()
+	rootBase := filepath.Base(root)
+
+	// 1. Hidden directory WITHOUT a top-level .beads containing nested .beads dirs.
+	hiddenNoTop := filepath.Join(root, "beads_rust")
+	mustMkdirAll(t, filepath.Join(hiddenNoTop, "tests", "fixtures", "corrupt_db_text", ".beads"))
+	mustMkdirAll(t, filepath.Join(hiddenNoTop, "sample", "repro", ".beads"))
+
+	// 2. Hidden directory WITH a top-level .beads and nested .beads.
+	hiddenWithTop := filepath.Join(root, "hidden_with_top")
+	mustMkdirAll(t, filepath.Join(hiddenWithTop, ".beads"))
+	mustMkdirAll(t, filepath.Join(hiddenWithTop, "nested", ".beads"))
+
+	// 3. Relative suffix entry in HiddenRepos; sibling must still be discovered.
+	hiddenSuffix := filepath.Join(root, "rust", "hidden_sub")
+	mustMkdirAll(t, filepath.Join(hiddenSuffix, "deep", ".beads"))
+	visibleSibling := filepath.Join(root, "rust", "visible_repo")
+	mustMkdirAll(t, filepath.Join(visibleSibling, ".beads"))
+
+	// 4. Absolute path entry with a trailing slash.
+	absHidden := filepath.Join(root, "abs_hidden")
+	mustMkdirAll(t, filepath.Join(absHidden, "nested", ".beads"))
+
+	// 5. Child directory matching filepath.Base(root) must be skipped without aborting root scan.
+	childSameAsRoot := filepath.Join(root, rootBase)
+	mustMkdirAll(t, filepath.Join(childSameAsRoot, "nested", ".beads"))
+
+	// 6. IgnoredDirs directory WITHOUT a top-level .beads containing nested .beads dirs.
+	ignoredDir := filepath.Join(root, "node_modules")
+	mustMkdirAll(t, filepath.Join(ignoredDir, "some_pkg", ".beads"))
+
+	d := NewDiscoverer(&config.Config{
+		ScanRoots:   []string{root},
+		IgnoredDirs: []string{"node_modules"},
+		HiddenRepos: []string{
+			"BEADS_RUST",
+			"hidden_with_top",
+			"rust/hidden_sub",
+			absHidden + string(filepath.Separator),
+			rootBase,
+		},
+	})
+
+	projects, err := d.FindRepositories()
+	if err != nil {
+		t.Fatalf("FindRepositories: %v", err)
+	}
+
+	got := make(map[string]bool)
+	for _, p := range projects {
+		got[p.Path] = true
+	}
+
+	if len(projects) != 1 {
+		t.Fatalf("expected 1 project (%s), got %d: %v", visibleSibling, len(projects), projects)
+	}
+	if !got[visibleSibling] {
+		t.Errorf("missing visible sibling project %s", visibleSibling)
+	}
+
+	for _, excluded := range []string{
+		filepath.Join(hiddenNoTop, "tests", "fixtures", "corrupt_db_text"),
+		filepath.Join(hiddenNoTop, "sample", "repro"),
+		hiddenWithTop,
+		filepath.Join(hiddenWithTop, "nested"),
+		filepath.Join(hiddenSuffix, "deep"),
+		filepath.Join(absHidden, "nested"),
+		filepath.Join(childSameAsRoot, "nested"),
+		filepath.Join(ignoredDir, "some_pkg"),
+	} {
+		if got[excluded] {
+			t.Errorf("excluded path %s must not be registered as a project", excluded)
+		}
+	}
+}
+
 func mustMkdirAll(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0755); err != nil {

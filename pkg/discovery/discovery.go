@@ -20,6 +20,20 @@ func NewDiscoverer(cfg *config.Config) *Discoverer {
 	return &Discoverer{cfg: cfg}
 }
 
+func (d *Discoverer) isRepoHidden(name, path string) bool {
+	for _, hide := range d.cfg.HiddenRepos {
+		hide = strings.TrimSpace(hide)
+		if hide == "" {
+			continue
+		}
+		hide = filepath.Clean(hide)
+		if strings.EqualFold(name, hide) || path == hide || strings.HasSuffix(path, string(filepath.Separator)+hide) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Discoverer) isRepoPermitted(name, path string) bool {
 	// If allowed_repos whitelist is defined, must match at least one
 	if len(d.cfg.AllowedRepos) > 0 {
@@ -35,11 +49,8 @@ func (d *Discoverer) isRepoPermitted(name, path string) bool {
 		}
 	}
 
-	// If hidden_repos blacklist is defined, must not match any
-	for _, hide := range d.cfg.HiddenRepos {
-		if strings.EqualFold(name, hide) || path == hide || strings.HasSuffix(path, "/"+hide) {
-			return false
-		}
+	if d.isRepoHidden(name, path) {
+		return false
 	}
 
 	return true
@@ -102,6 +113,12 @@ func (d *Discoverer) findRepositoriesInRoots(roots []string, isArchived bool) ([
 
 				// Skip ignored directories (except search root itself)
 				if path != searchDir && ignoredMap[name] {
+					return filepath.SkipDir
+				}
+
+				// Skip hidden directories (except search root itself) so we never
+				// descend into an excluded folder looking for nested .beads dirs.
+				if path != searchDir && d.isRepoHidden(name, path) {
 					return filepath.SkipDir
 				}
 
